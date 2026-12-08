@@ -30,7 +30,7 @@
           - vps_service_foundation_nutsnews_environments.production.project_name == 'nutsnews-app'
           - vps_service_foundation_nutsnews_environments.production.network_name == 'nutsnews-edge-v6'
           - vps_service_foundation_nutsnews_environments.production.cpu_limit | int == 4
-          - vps_service_foundation_nutsnews_environments.production.memory_limit_mib | int == 768
+          - vps_service_foundation_nutsnews_environments.production.memory_limit_mib | int == 1280
           - vps_service_foundation_nutsnews_environments.production.memory_reservation_mib | int == 512
           - vps_service_foundation_nutsnews_environments.production.pids_limit | int == 256
           - vps_service_foundation_nutsnews_environments.production.log_max_size == '10m'
