@@ -1,0 +1,83 @@
+name: Cloudflare Web Origin Failover
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment:
+        description: Deploy the isolated preview or enable public reader failover.
+        type: choice
+        options: [preview, production]
+        required: true
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-web-origin-failover
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: cloudflare-admin
+    env:
+      DEPLOYMENT: ${{ inputs.deployment }}
+      NETLIFY_ORIGIN: https://nutsnews-standby.netlify.app
+      PREVIEW_ORIGIN: https://nutsnews-web-failover-preview.nutsnews.workers.dev
+    steps:
+      - name: Verify deployment scope
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          case "$DEPLOYMENT" in preview|production) ;; *) exit 1 ;; esac
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: "24"
+
+      - name: Verify origin routing and readiness
+        run: |
+          set -euo pipefail
+          node --test cloudflare/web-origin-failover/tests/*.test.mjs
+          curl -fsS --max-time 15 "$NETLIFY_ORIGIN/readyz" |
+            jq -e '.ready == true and .deploymentTarget == "netlify-production"'
+          if [[ "$DEPLOYMENT" == production ]]; then
+            curl -fsS --max-time 20 -D "$RUNNER_TEMP/standby-headers" "$PREVIEW_ORIGIN/api/articles?page=0" |
+              jq -e '.articles | length > 0'
+            grep -qi '^x-nutsnews-failover-origin: netlify-production' "$RUNNER_TEMP/standby-headers"
+            for host in nutsnews.com www.nutsnews.com; do
+              curl -fsS --max-time 15 "https://$host/readyz" |
+                jq -e '.ready == true and .deploymentTarget == "production-vps"'
+            done
+          fi
+
+      - name: Deploy scoped Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.NUTSNEWS_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.NUTSNEWS_DNS_FAILOVER_DEPLOY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.113.0 deploy \
+            --config cloudflare/web-origin-failover/wrangler.toml --env "$DEPLOYMENT"
+
+      - name: Verify live responses
+        run: |
+          set -euo pipefail
+          if [[ "$DEPLOYMENT" == preview ]]; then
+            curl -fsS --retry 5 --retry-all-errors --max-time 15 -D "$RUNNER_TEMP/standby-headers" \
+              "$PREVIEW_ORIGIN/api/articles?page=0" | jq -e '.articles | length > 0'
+            grep -qi '^x-nutsnews-failover-origin: netlify-production' "$RUNNER_TEMP/standby-headers"
+          else
+            for host in nutsnews.com www.nutsnews.com; do
+              curl -fsS --retry 3 --max-time 15 "https://$host/readyz" |
+                jq -e '.ready == true and .deploymentTarget == "production-vps"'
+              curl -fsS --retry 3 --max-time 15 "https://$host/api/articles?page=0" |
+                jq -e '.articles | length > 0'
+            done
+          fi
