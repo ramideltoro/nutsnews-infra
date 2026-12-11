@@ -1,6 +1,6 @@
 name: Promote NutsNews Production Release
 
-on: # zizmor: ignore[dangerous-triggers] trusted promotion resolves only a successful infra qualification run and revalidates its attestation before writing release state.
+on:  # zizmor: ignore[dangerous-triggers] trusted promotion resolves only a successful infra qualification run and revalidates its attestation before writing release state.
   workflow_run:
     workflows:
       - Qualify Verified NutsNews Staging Candidate

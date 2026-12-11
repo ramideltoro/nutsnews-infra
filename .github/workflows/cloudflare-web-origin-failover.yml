@@ -15,6 +15,7 @@ permissions:
 
 concurrency:
   group: cloudflare-web-origin-failover
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -33,11 +34,11 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           case "$DEPLOYMENT" in preview|production) ;; *) exit 1 ;; esac
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6
         with:
           node-version: "24"
 
@@ -58,6 +59,7 @@ jobs:
           fi
 
       - name: Deploy scoped Worker
+        id: deploy_worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.NUTSNEWS_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.NUTSNEWS_DNS_FAILOVER_DEPLOY_API_TOKEN }}
@@ -67,6 +69,7 @@ jobs:
             --config cloudflare/web-origin-failover/wrangler.toml --env "$DEPLOYMENT"
 
       - name: Verify live responses
+        id: verify_live
         run: |
           set -euo pipefail
           if [[ "$DEPLOYMENT" == preview ]]; then
@@ -81,3 +84,20 @@ jobs:
                 jq -e '.articles | length > 0'
             done
           fi
+
+      - name: Detach public routes if rollout fails
+        if: ${{ failure() && inputs.deployment == 'production' && (steps.deploy_worker.outcome == 'failure' || steps.verify_live.outcome == 'failure') }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.NUTSNEWS_DNS_FAILOVER_DEPLOY_API_TOKEN }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.NUTSNEWS_DNS_FAILOVER_ZONE_ID }}
+        run: |
+          set -euo pipefail
+          routes_url="https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/workers/routes"
+          routes=$(curl -fsS --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$routes_url")
+          jq -e '.success == true' <<<"$routes" >/dev/null
+          while IFS= read -r route_id; do
+            [[ "$route_id" =~ ^[a-f0-9]{32}$ ]] || exit 1
+            curl -fsS --max-time 15 -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$routes_url/$route_id" |
+              jq -e '.success == true'
+          done < <(jq -r '.result[] | select(.script == "nutsnews-web-failover" and
+            (.pattern == "nutsnews.com/*" or .pattern == "www.nutsnews.com/*")) | .id' <<<"$routes")
