@@ -53,7 +53,7 @@ jobs:
               jq -e '.articles | length > 0'
             grep -qi '^x-nutsnews-failover-origin: netlify-production' "$RUNNER_TEMP/standby-headers"
             for host in nutsnews.com www.nutsnews.com; do
-              curl -fsS --max-time 15 "https://$host/readyz" |
+              curl -fsSL --max-redirs 2 --proto-redir '=https' --max-time 15 "https://$host/readyz" |
                 jq -e '.ready == true and .deploymentTarget == "production-vps"'
             done
           fi
@@ -78,9 +78,9 @@ jobs:
             grep -qi '^x-nutsnews-failover-origin: netlify-production' "$RUNNER_TEMP/standby-headers"
           else
             for host in nutsnews.com www.nutsnews.com; do
-              curl -fsS --retry 3 --max-time 15 "https://$host/readyz" |
+              curl -fsSL --max-redirs 2 --proto-redir '=https' --retry 3 --max-time 15 "https://$host/readyz" |
                 jq -e '.ready == true and .deploymentTarget == "production-vps"'
-              curl -fsS --retry 3 --max-time 15 "https://$host/api/articles?page=0" |
+              curl -fsSL --max-redirs 2 --proto-redir '=https' --retry 3 --max-time 15 "https://$host/api/articles?page=0" |
                 jq -e '.articles | length > 0'
             done
           fi
