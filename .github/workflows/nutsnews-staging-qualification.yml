@@ -1,6 +1,6 @@
 name: Qualify Verified NutsNews Staging Candidate
 
-on: # zizmor: ignore[dangerous-triggers] required post-deploy boundary; event data only selects a successful GitHub Deployment that is independently revalidated before checkout of app code.
+on:  # zizmor: ignore[dangerous-triggers] required post-deploy boundary; event data only selects a successful GitHub Deployment that is independently revalidated before checkout of app code.
   workflow_run:
     workflows:
       - Deploy Verified NutsNews Staging Candidate

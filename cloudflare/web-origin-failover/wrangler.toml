@@ -1,0 +1,25 @@
+name = "nutsnews-web-failover"
+main = "src/index.mjs"
+compatibility_date = "2026-12-11"
+workers_dev = false
+preview_urls = false
+
+[env.preview]
+name = "nutsnews-web-failover-preview"
+workers_dev = true
+preview_urls = false
+
+[env.preview.vars]
+ROUTING_MODE = "preview"
+
+[env.production]
+name = "nutsnews-web-failover"
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "nutsnews.com/*", zone_name = "nutsnews.com" },
+  { pattern = "www.nutsnews.com/*", zone_name = "nutsnews.com" },
+]
+
+[env.production.vars]
+ROUTING_MODE = "production"
