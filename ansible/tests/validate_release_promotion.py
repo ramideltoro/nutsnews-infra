@@ -184,8 +184,6 @@ for required in (
     "duration_seconds",
     "discovery_seconds",
     "--json databaseId,displayTitle,status,createdAt",
-    'Dispatch-only Vercel production ${SOURCE_COMMIT}',
-    'Deploy Vercel production ${SOURCE_COMMIT}',
     "Wait for promotion checks to pass and merge",
     "id: promotion_merge",
     "gh pr checks \"$PR_URL\" --json name,bucket",
@@ -210,52 +208,26 @@ for required in (
     "steps.app_main.outputs.smoke_helper_ref",
     "gh run watch \"$run_id\"",
     "--exit-status",
-    "Request and wait for Vercel production deploy",
+    "Deploy Vercel and Netlify before VPS promotion",
     "NUTSNEWS_APP_RELEASE_TOKEN",
-    "nutsnews-vercel-production-release",
+    "nutsnews-hosted-production-release",
     "PRODUCTION_WRITES_PAUSED",
     "STAGING_DEPLOYMENT_ID",
     "QUALIFICATION_RUN_ID",
     'release_kind: "release"',
-    "DATABASE_PROVIDER_MODE: backend_postgres_primary",
-    "BACKEND_API_URL: https://backend.nutsnews.com/api/app/db",
-    "PROVIDER_SWITCH_CONFIRMATION: enable-backend-postgres-primary",
-    "expected_provider_confirmation=deploy-supabase-primary",
-    "expected_provider_confirmation=enable-backend-postgres-primary",
-    "Production database provider switch confirmation is invalid.",
     "provider_switch:",
-    "database_provider_mode: process.env.DATABASE_PROVIDER_MODE",
     "--workflow vercel-production-release.yml",
     "--repo ramideltoro/nutsnews",
-    "Timed out locating the Vercel production workflow run after",
-    "Expected repository_dispatch run in ramideltoro/nutsnews on main",
-    "NUTSNEWS_APP_RELEASE_TOKEN dispatch permissions",
-    "--jq '.conclusion // \"unknown\"'",
-    "deploy_failed=$([[ \"$vercel_status\" == \"failed\" ]] && echo true || echo false)",
-    "run_found=$([[ -n \"$run_id\" ]] && echo true || echo false)",
-    "steps.vercel.outputs.deploy_failed == 'true' && steps.vercel.outputs.run_id != ''",
-    "Refusing protected rollback without a located Vercel production workflow run.",
-    "verified_display_title",
-    "verified_event",
-    "not repository_dispatch",
-    "Refusing protected rollback because Vercel run ${VERCEL_RUN_ID} succeeded.",
-    "verified_conclusion",
-    "Vercel production deploy did not succeed and no protected rollback run completed.",
-    "Vercel deployment result: not reached or unavailable",
+    "Timed out locating the hosted release workflow",
     "Timed out locating the protected apply workflow run after",
-    "Timed out locating the protected rollback workflow run after",
     "### Phase timing",
     "| Promotion total |",
     "| Release PR create/reuse |",
     "| Protected apply |",
-    "| Vercel dispatch and deploy |",
-    "| Rollback path |",
+    "| Vercel and Netlify deployment |",
     "PROMOTION_PR_SECONDS",
     "PROMOTION_MERGE_SECONDS",
     "APPLY_DISCOVERY_SECONDS",
-    "VERCEL_RUN_FOUND",
-    "VERCEL_DISCOVERY_SECONDS",
-    "ROLLBACK_DISCOVERY_SECONDS",
     "ansible/scripts/promote_nutsnews_release.py",
     "MIGRATION_HEAD",
     "SCHEMA_VERSION",
@@ -309,13 +281,15 @@ assert (
     < promotion_workflow.index("gh pr list")
 ), "A rerun must verify current main before it reuses or creates a release pull request."
 assert (
-    promotion_workflow.index("gh workflow run protected-ansible-apply.yml")
-    < promotion_workflow.index("nutsnews-vercel-production-release")
-), "Vercel production must deploy only after the protected VPS apply is started and watched."
+    promotion_workflow.index("Verify staging qualification attestation is current")
+    < promotion_workflow.index("nutsnews-hosted-production-release")
+    < promotion_workflow.index("Create or reuse the checked release promotion pull request")
+    < promotion_workflow.index("gh workflow run protected-ansible-apply.yml")
+), "The hosted release must pass before the VPS inventory or deployment changes."
 protected_apply_dispatch_step = promotion_workflow.split(
     "- name: Start and wait for protected VPS apply",
     1,
-)[1].split("- name: Request and wait for Vercel production deploy", 1)[0]
+)[1].split("- name: Summarize completed GitOps release", 1)[0]
 assert "SMOKE_HELPER_REF: ${{ steps.app_main.outputs.smoke_helper_ref }}" in protected_apply_dispatch_step, (
     "Protected apply dispatch must export the smoke helper ref before using it under set -u."
 )
@@ -356,31 +330,29 @@ assert promotion_step.count("write_duration") >= 4, (
     "Release PR creation/reuse timing must be written for every successful exit path."
 )
 
-vercel_dispatch_step = promotion_workflow.split(
-    "- name: Request and wait for Vercel production deploy",
+hosted_dispatch_step = promotion_workflow.split(
+    "- name: Deploy Vercel and Netlify before VPS promotion",
     1,
-)[1].split("- name: Roll back VPS release on Vercel production failure", 1)[0]
-assert "for _ in $(seq 1 60)" in vercel_dispatch_step, (
-    "Vercel workflow discovery must use a bounded two-minute polling window."
+)[1].split("- name: Create or reuse the checked release promotion pull request", 1)[0]
+assert "for _ in $(seq 1 60)" in hosted_dispatch_step, (
+    "Hosted workflow discovery must use a bounded two-minute polling window."
 )
-assert "for _ in $(seq 1 90)" not in vercel_dispatch_step, (
-    "Vercel workflow discovery must not keep the older three-minute polling window."
+for required in (
+    "--event repository_dispatch",
+    "--branch main",
+    "Deploy hosted production $SOURCE_COMMIT ($PROMOTION_ID)",
+    "duration_seconds=",
+    'if ! gh run watch "$run_id" --repo ramideltoro/nutsnews --exit-status; then',
+    'any(.name == "Deploy protected Vercel production release" and .conclusion == "success")',
+    'any(.name == "Deploy verified Vercel release to Netlify" and .conclusion == "success")',
+    "VPS promotion has not started.",
+    "exit 1",
+):
+    assert required in hosted_dispatch_step, f"Hosted release is missing its gate: {required}"
+assert "continue-on-error:" not in hosted_dispatch_step
+assert "protected-nutsnews-rollback.yml" not in promotion_workflow, (
+    "A hosted failure happens before VPS apply and must not roll back the VPS."
 )
-assert "--event repository_dispatch" in vercel_dispatch_step
-assert "--branch main" in vercel_dispatch_step
-assert "discovery_seconds=" in vercel_dispatch_step
-assert "duration_seconds=" in vercel_dispatch_step
-assert "run_found=" in vercel_dispatch_step
-assert "Check the app repository Actions tab" in vercel_dispatch_step
-assert "nutsnews-vercel-production-release repository_dispatch trigger" in vercel_dispatch_step
-
-rollback_step = promotion_workflow.split(
-    "- name: Roll back VPS release on Vercel production failure",
-    1,
-)[1].split("- name: Summarize completed GitOps release", 1)[0]
-assert "for _ in $(seq 1 30)" in rollback_step
-assert "discovery_seconds=" in rollback_step
-assert "duration_seconds=" in rollback_step
 
 summary_step = promotion_workflow.split(
     "- name: Summarize completed GitOps release",
@@ -391,26 +363,25 @@ for required_timing_row in (
     "| Release PR create/reuse |",
     "| Release PR checks and merge |",
     "| Protected apply |",
-    "| Vercel dispatch and deploy |",
-    "| Rollback path |",
+    "| Vercel and Netlify deployment |",
 ):
     assert required_timing_row in summary_step, f"Release summary missing timing row: {required_timing_row}"
 
 payload_match = re.search(r"const payload = \{\n(?P<body>.*?)\n\s+\};", promotion_workflow, re.DOTALL)
-assert payload_match, "The Vercel production dispatch payload must be explicit."
+assert payload_match, "The hosted production dispatch payload must be explicit."
 dispatch_payload_keys = re.findall(r"^            ([a-z_]+):", payload_match.group("body"), re.MULTILINE)
 assert dispatch_payload_keys == [
     "source_repository",
     "source_commit",
     "image_digest",
     "build_id",
-    "vps_apply_run_id",
+    "promotion_id",
     "staging_deployment_id",
     "qualification_run_id",
     "release_kind",
     "provider_switch",
     "production_writes_paused",
-], "The Vercel dispatch payload should contain only fields consumed by the app workflow."
+], "The hosted dispatch payload should contain only fields consumed by the app workflow."
 assert len(dispatch_payload_keys) <= 10, "GitHub repository dispatch rejects more than 10 client_payload keys."
 
 for required in (
