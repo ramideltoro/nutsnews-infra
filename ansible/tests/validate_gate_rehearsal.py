@@ -125,9 +125,9 @@ for required in (
     "Verify production Supabase schema contract",
     "Verify staging qualification attestation is current",
     "verify_production_eligibility.py verify",
-    "Request and wait for Vercel production deploy",
+    "Deploy Vercel and Netlify before VPS promotion",
     "NUTSNEWS_APP_RELEASE_TOKEN",
-    "nutsnews-vercel-production-release",
+    "nutsnews-hosted-production-release",
     "STAGING_DEPLOYMENT_ID",
     "QUALIFICATION_RUN_ID",
     'release_kind: "release"',
@@ -155,9 +155,10 @@ require(
     "Promotion workflow must reverify staging qualification before protected apply dispatch.",
 )
 require(
-    PROMOTION.index("gh workflow run protected-ansible-apply.yml")
-    < PROMOTION.index("nutsnews-vercel-production-release"),
-    "Promotion workflow must wait for protected VPS apply before dispatching Vercel production.",
+    PROMOTION.index("nutsnews-hosted-production-release")
+    < PROMOTION.index("Create or reuse the checked release promotion pull request")
+    < PROMOTION.index("gh workflow run protected-ansible-apply.yml"),
+    "Promotion workflow must verify Vercel and Netlify before creating or applying the GitOps release.",
 )
 
 for required in (
@@ -401,7 +402,6 @@ for required in (
     "--field event_type=promotion",
     "--field target=production-vps",
     "--field evidence=\"$PROMOTION_RUN_URL\"",
-    "'rolled-back'",
     "'succeeded'",
     "'failed'",
     "NUTSNEWS_INFRA_RELEASE_TOKEN",

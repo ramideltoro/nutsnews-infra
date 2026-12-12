@@ -382,8 +382,8 @@ for required in (
     "verify_production_eligibility.py verify",
     "Verify production Supabase schema contract",
     "NUTSNEWS_INFRA_RELEASE_TOKEN",
-    "Request and wait for Vercel production deploy",
-    "nutsnews-vercel-production-release",
+    "Deploy Vercel and Netlify before VPS promotion",
+    "nutsnews-hosted-production-release",
     "STAGING_DEPLOYMENT_ID",
     "QUALIFICATION_RUN_ID",
     'release_kind: "release"',
@@ -404,8 +404,10 @@ assert "await verifyHealth(deploymentUrl)" not in promotion_workflow
 assert promotion_workflow.index("Verify staging qualification attestation is current") < promotion_workflow.index(
     "NUTSNEWS_INFRA_RELEASE_TOKEN"
 )
-assert promotion_workflow.index("gh workflow run protected-ansible-apply.yml") < promotion_workflow.index(
-    "nutsnews-vercel-production-release"
+assert (
+    promotion_workflow.index("Verify staging qualification attestation is current")
+    < promotion_workflow.index("nutsnews-hosted-production-release")
+    < promotion_workflow.index("gh workflow run protected-ansible-apply.yml")
 )
 
 print("Production eligibility gate guardrails passed.")
