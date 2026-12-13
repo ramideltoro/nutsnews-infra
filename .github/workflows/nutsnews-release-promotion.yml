@@ -420,10 +420,20 @@ jobs:
             echo "Vercel or Netlify did not verify the release. VPS promotion has not started." >&2
             exit 1
           fi
-          gh run view "$run_id" --repo ramideltoro/nutsnews --json jobs |
-            jq -e '.jobs |
-              any(.name == "Deploy protected Vercel production release" and .conclusion == "success") and
-              any(.name == "Deploy verified Vercel release to Netlify" and .conclusion == "success")' >/dev/null
+          vercel_result="$(gh run view "$run_id" --repo ramideltoro/nutsnews --json jobs |
+            jq -er '
+              .jobs
+              | select(any(.[];
+                  (.name == "Deploy qualified release to Netlify" or .name == "Deploy verified Vercel release to Netlify")
+                  and .conclusion == "success"))
+              | .[]
+              | select(.name == "Deploy protected Vercel production release" and .conclusion == "success")
+              | (.steps | any(.name == "Verify Vercel production identity" and .conclusion == "success")) as $verified
+              | (.steps | any(.name == "Record Vercel fair-use skip" and .conclusion == "success")) as $skipped
+              | if $verified and ($skipped | not) then "verified"
+                elif $skipped and ($verified | not) then "skipped_fair_use"
+                else empty end')"
+          echo "vercel_result=$vercel_result" >> "$GITHUB_OUTPUT"
           echo "duration_seconds=$(($(date -u +%s) - started_at))" >> "$GITHUB_OUTPUT"
 
       - name: Create or reuse the checked release promotion pull request
@@ -438,6 +448,7 @@ jobs:
           SOURCE_WORKFLOW_RUN_ID: ${{ steps.qualified.outputs.source_workflow_run_id }}
           STAGING_DEPLOYMENT_ID: ${{ steps.qualified.outputs.staging_deployment_id }}
           QUALIFICATION_RUN_ID: ${{ steps.qualified.outputs.qualification_run_id }}
+          VERCEL_RESULT: ${{ steps.hosted.outputs.vercel_result }}
           MIGRATION_HEAD: ${{ steps.release_contract.outputs.migration_head }}
           SCHEMA_VERSION: ${{ steps.release_contract.outputs.schema_version }}
           SUPABASE_PROJECT_REF: ${{ steps.production_schema.outputs.supabase_project_ref }}
@@ -516,6 +527,11 @@ jobs:
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push --set-upstream origin "$release_branch"
 
+          if [[ "$VERCEL_RESULT" == "skipped_fair_use" ]]; then
+            hosted_result="Netlify verified this release. Vercel reported a team fair-use block."
+          else
+            hosted_result="Vercel and Netlify verified this release."
+          fi
           printf '%s\n' \
             '## Automated NutsNews VPS release promotion' \
             '' \
@@ -532,7 +548,7 @@ jobs:
             "- Qualified staging deployment: \`${STAGING_DEPLOYMENT_ID}\`" \
             "- Qualification run: ${QUALIFICATION_RUN_ID}" \
             '' \
-            'Vercel and Netlify already verified this source commit. After all checks pass, the workflow merges the manifest and starts the protected Ansible apply.' \
+            "$hosted_result After all checks pass, the workflow merges the manifest and starts the protected Ansible apply." \
             > "$RUNNER_TEMP/nutsnews-release-pr.md"
 
           pr_url="$(gh pr create \
@@ -827,6 +843,7 @@ jobs:
           APPLY_SECONDS: ${{ steps.apply.outputs.duration_seconds }}
           HOSTED_RUN_URL: ${{ steps.hosted.outputs.run_url }}
           HOSTED_SECONDS: ${{ steps.hosted.outputs.duration_seconds }}
+          VERCEL_RESULT: ${{ steps.hosted.outputs.vercel_result }}
         run: |
           total_seconds="unknown"
           if [[ "$PROMOTION_STARTED_AT_EPOCH" =~ ^[0-9]+$ ]]; then
@@ -851,6 +868,7 @@ jobs:
             fi
             echo "- Protected Ansible Apply run: ${APPLY_RUN_ID}"
             echo "- Vercel and Netlify production run: ${HOSTED_RUN_URL:-(not started)}"
+            echo "- Vercel release result: ${VERCEL_RESULT:-unverified}"
             echo
             echo "### Phase timing"
             echo "| Phase | Seconds | Notes |"

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -343,13 +345,52 @@ for required in (
     "Deploy hosted production $SOURCE_COMMIT ($PROMOTION_ID)",
     "duration_seconds=",
     'if ! gh run watch "$run_id" --repo ramideltoro/nutsnews --exit-status; then',
-    'any(.name == "Deploy protected Vercel production release" and .conclusion == "success")',
-    'any(.name == "Deploy verified Vercel release to Netlify" and .conclusion == "success")',
+    'select(.name == "Deploy protected Vercel production release" and .conclusion == "success")',
+    '.name == "Deploy qualified release to Netlify" or .name == "Deploy verified Vercel release to Netlify"',
+    'any(.name == "Verify Vercel production identity" and .conclusion == "success")',
+    'any(.name == "Record Vercel fair-use skip" and .conclusion == "success")',
     "VPS promotion has not started.",
     "exit 1",
 ):
     assert required in hosted_dispatch_step, f"Hosted release is missing its gate: {required}"
 assert "continue-on-error:" not in hosted_dispatch_step
+
+hosted_evidence_filter = re.search(r"jq -er '([^']+)'", hosted_dispatch_step)
+assert hosted_evidence_filter, "The hosted release must validate the deployment evidence."
+
+
+def verify_hosted_evidence(vercel_status, netlify_status, verified, skipped, expected):
+    jobs = [
+        {
+            "name": "Deploy protected Vercel production release",
+            "conclusion": vercel_status,
+            "steps": [
+                {"name": "Verify Vercel production identity", "conclusion": verified},
+                {"name": "Record Vercel fair-use skip", "conclusion": skipped},
+            ],
+        },
+        {"name": "Deploy qualified release to Netlify", "conclusion": netlify_status},
+    ]
+    result = subprocess.run(
+        ["jq", "-er", hosted_evidence_filter.group(1)],
+        input=json.dumps({"jobs": jobs}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if expected:
+        assert result.returncode == 0 and result.stdout.strip() == expected, result.stderr
+    else:
+        assert result.returncode != 0, "Unexpected hosted evidence passed the gate."
+
+
+verify_hosted_evidence("success", "success", "success", "skipped", "verified")
+verify_hosted_evidence("success", "success", "skipped", "success", "skipped_fair_use")
+verify_hosted_evidence("success", "failure", "skipped", "success", None)
+verify_hosted_evidence("failure", "success", "skipped", "success", None)
+verify_hosted_evidence("success", "success", "skipped", "skipped", None)
+verify_hosted_evidence("success", "success", "success", "success", None)
+
 assert "protected-nutsnews-rollback.yml" not in promotion_workflow, (
     "A hosted failure happens before VPS apply and must not roll back the VPS."
 )
